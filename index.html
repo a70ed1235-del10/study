@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#4a2fd0">
+<title>Ahmed Study Assistant</title>
+<meta name="claude:search" content="An English study planner with subjects, exam countdowns, daily tasks, a focus timer and flashcards. Data is saved in the browser. Notebook style with blue ink and yellow highlighter.">
+<link href="https://fonts.googleapis.com/css2?family=Readex+Pro:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f3f1ff;--card:#fff;--ink:#201a47;--mute:#6d6894;--soft:#ebe8ff;--btn:#5b45e0;--on:#fff;--mint:#19c2a0;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f0c24;--card:#1b173a;--ink:#f0eeff;--mute:#aaa4d4;--soft:#29234f;--btn:#9d8bff;--on:#140f30;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#0f0c24;--card:#1b173a;--ink:#f0eeff;--mute:#aaa4d4;--soft:#29234f;--btn:#9d8bff;--on:#140f30;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 'Readex Pro',system-ui,sans-serif}
+main{max-width:640px;margin:auto;padding:16px 16px 100px}
+header{background:linear-gradient(135deg,#4a2fd0,#7b4ce8 60%,#c65bcf);color:#fff;border-radius:24px;padding:22px;margin-bottom:16px}
+h1{font-size:1.5rem;margin:0;text-align:left}header p{margin:4px 0 0}
+h2{font-size:1.1rem;margin:0 0 10px}
+nav{position:fixed;bottom:0;padding-bottom:calc(8px + env(safe-area-inset-bottom,0px));padding-top:8px;left:0;right:0;display:flex;gap:4px;justify-content:center;background:var(--card);box-shadow:0 -4px 20px #0002}
+nav button{flex:1;max-width:150px;background:none;font-size:.85rem}
+section{background:var(--card);border-radius:20px;padding:18px;margin-bottom:14px;box-shadow:0 6px 18px #3b2a9014}
+button,input,select,textarea{font:inherit;color:var(--ink);background:var(--soft);border:0;border-radius:12px;padding:9px 14px;max-width:100%}
+button{cursor:pointer;font-weight:600}button:active{transform:scale(.97)}
+:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+.p,nav .on{background:var(--btn);color:var(--on)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}.row>.g{flex:1;min-width:130px}
+.item{display:flex;gap:10px;align-items:center;background:var(--soft);border-radius:14px;padding:10px 12px;margin-bottom:8px}.item>span{flex:1;overflow-wrap:anywhere}.item button{background:none;color:var(--mute)}
+input[type=checkbox]{width:20px;height:20px;accent-color:var(--mint)}
+.done{text-decoration:line-through;color:var(--mute)}.m{color:var(--mute);font-size:.85rem}
+#ring{width:210px;height:210px;border-radius:50%;margin:8px auto;display:grid;place-items:center;background:conic-gradient(var(--mint) var(--pc,0%),var(--soft) 0)}
+#time{width:180px;height:180px;border-radius:50%;background:var(--card);display:grid;place-items:center;font-size:2.8rem;font-weight:600;direction:ltr}
+textarea{width:100%;min-height:80px;margin-bottom:8px}
+</style>
+</head>
+<body>
+<main>
+<header><h1 dir="ltr">Ahmed Study Assistant</h1><p>Let’s go Ahmed, today’s step counts 💪</p></header>
+<nav id="nav"></nav>
+<div id="view"></div>
+</main>
+<script>
+const K='ahmed-study';
+const blank={subs:[],tasks:[],cards:[],files:[],log:{},mins:25};
+let d=structuredClone(blank),tab=0,end=0,left=0,mode='focus',shown=false,msg='';
+try{d={...blank,...JSON.parse(localStorage.getItem(K))}}catch(e){}
+const save=()=>{try{localStorage.setItem(K,JSON.stringify(d))}catch(e){msg='Your browser is blocking saving'}};
+const day=(n=0)=>{const x=new Date();x.setDate(x.getDate()+n);return x.toLocaleDateString('en-CA')};
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const $=id=>document.getElementById(id);
+const val=id=>$(id).value.trim();
+const daysTo=s=>Math.round((new Date(s)-new Date(day()))/864e5);
+const sname=id=>esc(d.subs.find(s=>s.id==id)?.name||'General');
+const opts=()=>'<option value="">General</option>'+d.subs.map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join('');
+const clock=()=>{const s=end?Math.max(0,Math.ceil((end-Date.now())/1000)):left||(mode=='focus'?d.mins:5)*60;return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')};
+const pct=()=>{const t=(mode=='focus'?d.mins:5)*60,r=end?(end-Date.now())/1000:left||t;return Math.max(0,Math.min(100,100-r/t*100))};
+const del=(list,id)=>`<button data-a="del" data-l="${list}" data-id="${id}" aria-label="Delete">✕</button>`;
+function streak(){let n=0,i=d.log[day()]?0:-1;while(d.log[day(i)]){n++;i--}return n}
+const views=[
+()=>{const ex=d.subs.filter(s=>s.date&&daysTo(s.date)>=0).sort((a,b)=>a.date.localeCompare(b.date));
+let week=0;for(let i=0;i<7;i++)week+=d.log[day(-i)]||0;
+return `<section><h2>${ex[0]?'Start today with '+esc(ex[0].name):'Add your subjects in the Subjects tab'}</h2>
+${ex.map(s=>`<div class="item"><span>${esc(s.name)}</span><b>${daysTo(s.date)?daysTo(s.date)+' days left':'Exam today'}</b></div>`).join('')}</section>
+<section><h2>${mode=='focus'?'Focus time':'Break'}</h2><div id="ring" style="--pc:${pct()}%"><div id="time">${clock()}</div></div>
+<div class="row"><button class="p g" data-a="timer">${end?'Pause':'Start'}</button><button data-a="reset">Reset</button><label>Focus minutes <input id="mins" type="number" min="1" max="120" value="${d.mins}" style="width:75px"></label></div>
+<p class="m">Today: ${d.log[day()]||0} min. Last 7 days: ${week} min. Day streak: ${streak()}</p></section>
+<section><h2>Today’s tasks</h2>${d.tasks.filter(t=>!t.done||t.done==day()).map(t=>`<div class="item"><input type="checkbox" data-a="check" data-id="${t.id}" ${t.done?'checked':''}><span class="${t.done?'done':''}">${esc(t.text)} <small class="m">${sname(t.sub)}</small></span>${del('tasks',t.id)}</div>`).join('')||'<p class="m">Add your first task below.</p>'}
+<div class="row"><input id="task" class="g" placeholder="e.g. Study chapter 1"><select id="tsub">${opts()}</select><button class="p" data-a="addTask">Add task</button></div></section>`},
+()=>`<section><h2>Subjects and exams</h2>${d.subs.map(s=>`<div class="item"><span>${esc(s.name)} <small class="m">${s.date||'No date'}</small></span>${del('subs',s.id)}</div>`).join('')}
+<div class="row"><input id="sname" class="g" placeholder="Subject name"><label>Exam date <input id="sdate" type="date"></label><button class="p" data-a="addSub">Add subject</button></div></section>`,
+()=>{const due=d.cards.filter(c=>c.due<=day()),c=due[0];
+return `<section><h2>Review (${due.length} due)</h2>${c?`<p><small class="m">${sname(c.sub)}</small><br>${esc(c.q)}</p>${shown?`<p><b>${esc(c.a)}</b></p><div class="row"><button class="g" data-a="grade" data-ok="0">Got it wrong</button><button class="p g" data-a="grade" data-ok="1">I knew it</button></div>`:'<button class="p" data-a="show">Show answer</button>'}`:'<p class="m">No cards to review right now.</p>'}</section>
+<section><h2>New card</h2><textarea id="q" placeholder="Question"></textarea><textarea id="a" placeholder="Answer"></textarea><div class="row"><select id="csub" class="g">${opts()}</select><button class="p" data-a="addCard">Add card</button></div></section>
+<section><h2>All cards (${d.cards.length})</h2>${d.cards.map(c=>`<div class="item"><span>${esc(c.q)}</span>${del('cards',c.id)}</div>`).join('')}</section>`},
+()=>`<section><h2>Move data between devices</h2><p class="m">Copy the text in the box from one device, paste it on the other and press Restore. Restoring replaces the current data.</p><textarea id="bk" dir="ltr">${esc(JSON.stringify(d))}</textarea><button class="p" data-a="restore">Restore</button></section>`
+];
+
+const GK='ahmed-google';
+let g={client:'',key:'',app:''},token='';
+try{g={...g,...JSON.parse(localStorage.getItem(GK))}}catch(e){}
+for(const src of ['https://accounts.google.com/gsi/client','https://apis.google.com/js/api.js']){const x=document.createElement('script');x.src=src;x.onload=()=>{if(window.gapi)gapi.load('picker')};document.head.append(x)}
+views.push(()=>`<section><h2>My Drive files</h2>${d.files.map(f=>`<div class="item"><span><a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.name)}</a> <small class="m">${sname(f.sub)}</small></span>${del('files',f.id)}</div>`).join('')||'<p class="m">No files yet.</p>'}
+<div class="row"><select id="fsub" class="g">${opts()}</select><button class="p" data-a="pick">Choose from Drive</button></div></section>
+<section><h2>Google setup (once per device)</h2>${[['client','OAuth Client ID'],['key','API key'],['app','Project number']].map(([k,n])=>`<div class="row"><input id="g_${k}" class="g" dir="ltr" placeholder="${n}" value="${esc(g[k])}"></div>`).join('')}<div class="row"><button data-a="saveG">Save setup</button></div></section>`);
+function picker(sub){
+const view=new google.picker.DocsView().setIncludeFolders(true);
+new google.picker.PickerBuilder().addView(view).enableFeature(google.picker.Feature.MULTISELECT_ENABLED).setOAuthToken(token).setDeveloperKey(g.key).setAppId(g.app).setCallback(r=>{if(r.action!='picked')return;for(const f of r.docs)if(!d.files.some(x=>x.id==f.id))d.files.push({id:f.id,name:f.name,url:f.url,mime:f.mimeType,sub});save();render()}).build().setVisible(true)}
+function pick(){
+if(!g.client||!g.key||!g.app){msg='Fill in the Google setup below first';return}
+if(!window.google?.accounts||!window.google?.picker){msg='Google is still loading. Check your internet and try again';return}
+const sub=val('fsub');
+google.accounts.oauth2.initTokenClient({client_id:g.client,scope:'https://www.googleapis.com/auth/drive.file',callback:r=>{if(r.error){msg='Sign-in failed, try again';render();return}token=r.access_token;picker(sub)}}).requestAccessToken()}
+function render(){
+$('nav').innerHTML=['🏠<br>Today','📚<br>Subjects','🃏<br>Cards','💾<br>Backup','📁<br>Drive'].map((n,i)=>`<button data-a="tab" data-i="${i}" class="${i==tab?'on':''}">${n}</button>`).join('');
+$('view').innerHTML=(msg?`<section role="status">${msg}</section>`:'')+views[tab]();msg=''}
+const id=()=>Date.now();
+document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;const a=b.dataset.a;
+if(a=='pick')pick();
+else if(a=='saveG'){for(const k in g)g[k]=val('g_'+k);try{localStorage.setItem(GK,JSON.stringify(g));msg='Setup saved'}catch(x){msg='Could not save setup'}}
+else if(a=='tab'){tab=+b.dataset.i;shown=false}
+else if(a=='timer'){if(end){left=Math.ceil((end-Date.now())/1000);end=0}else{end=Date.now()+(left||(mode=='focus'?d.mins:5)*60)*1000;left=0}}
+else if(a=='reset'){end=left=0;mode='focus'}
+else if(a=='addTask'){if(!val('task'))return;d.tasks.push({id:id(),text:val('task'),sub:val('tsub')})}
+else if(a=='addSub'){if(!val('sname'))return;d.subs.push({id:id(),name:val('sname'),date:val('sdate')})}
+else if(a=='addCard'){if(!val('q')||!val('a'))return;d.cards.push({id:id(),q:val('q'),a:val('a'),sub:val('csub'),box:0,due:day()})}
+else if(a=='check'){const t=d.tasks.find(t=>t.id==b.dataset.id);t.done=b.checked?day():''}
+else if(a=='del'){d[b.dataset.l]=d[b.dataset.l].filter(x=>x.id!=b.dataset.id)}
+else if(a=='show')shown=true;
+else if(a=='grade'){const c=d.cards.find(c=>c.due<=day());const ok=+b.dataset.ok;c.box=ok?Math.min(c.box+1,5):0;c.due=day([0,1,3,7,14,30][c.box]);if(!ok){d.cards=d.cards.filter(x=>x!=c);d.cards.push(c)}shown=false}
+else if(a=='restore'){try{const n=JSON.parse(val('bk'));if(!Array.isArray(n.subs)||!Array.isArray(n.tasks)||!Array.isArray(n.cards))throw 0;d={...blank,...n};msg='Data restored'}catch(x){msg='That is not a valid backup. Copy all of it and try again'}}
+save();render()});
+document.addEventListener('change',e=>{if(e.target.id=='mins'){d.mins=Math.max(1,Math.min(120,+e.target.value||25));left=0;save();render()}});
+setInterval(()=>{if(!end)return;if(Date.now()>=end){end=0;if(mode=='focus'){d.log[day()]=(d.log[day()]||0)+d.mins;mode='rest';msg='Session done, take a 5 minute break'}else{mode='focus';msg='Break is over'}save();render()}else if($('time')){$('time').textContent=clock();$('ring').style.setProperty('--pc',pct()+'%')}},500);
+render();
+</script>
+</body>
+</html>
