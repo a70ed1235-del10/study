@@ -91,12 +91,12 @@ function pick(){
 if(!g.client||!g.key||!g.app){msg='Fill in the Google setup below first';return}
 if(!window.google?.accounts||!window.google?.picker){msg='Google is still loading. Check your internet and try again';return}
 const sub=val('fsub');
-google.accounts.oauth2.initTokenClient({client_id:g.client,scope:'https://www.googleapis.com/auth/drive.file',callback:r=>{if(r.error){msg='Sign-in failed, try again';render();return}token=r.access_token;picker(sub)}}).requestAccessToken()}
+google.accounts.oauth2.initTokenClient({client_id:g.client,scope:'https://www.googleapis.com/auth/drive.readonly',callback:r=>{if(r.error){msg='Sign-in failed, try again';render();return}token=r.access_token;picker(sub)}}).requestAccessToken()}
 
 const AK='ahmed-gemini';
 let ai='',aiOut='',aiBusy=false,aiFile='',aiQ='';
 try{ai=localStorage.getItem(AK)||''}catch(e){}
-views.push(()=>`<section><h2>Study helper</h2><select id="afile" style="width:100%">${d.files.map(f=>`<option value="${esc(f.id)}" ${f.id==aiFile?'selected':''}>${esc(f.name)}</option>`).join('')||'<option value="">Add files in the Drive tab first</option>'}</select>
+views.push(()=>`<section><h2>Study helper</h2><div class="row" style="margin:0 0 10px"><input id="sq" class="g" placeholder="File name, e.g. Lec.5" value="${esc(sq)}"><button data-a="find">Search Drive</button></div>${found.map(f=>`<div class="item"><span>${esc(f.name)}</span><button data-a="use" data-id="${esc(f.id)}">Use</button></div>`).join('')}<select id="afile" style="width:100%">${d.files.map(f=>`<option value="${esc(f.id)}" ${f.id==aiFile?'selected':''}>${esc(f.name)}</option>`).join('')||'<option value="">Add files in the Drive tab first</option>'}</select>
 <div class="row">${[['sum','Summarize'],['exp','Explain in Arabic'],['quiz','Quiz me']].map(([k,n])=>`<button class="p g" data-a="ai" data-k="${k}" ${aiBusy?'disabled':''}>${n}</button>`).join('')}</div>
 <textarea id="aq" style="margin-top:10px" placeholder="Ask about this file">${esc(aiQ)}</textarea><button data-a="ai" data-k="ask" ${aiBusy?'disabled':''}>Ask</button></section>
 ${aiOut?`<section dir="auto" style="white-space:pre-wrap">${esc(aiOut)}</section>`:''}
@@ -111,7 +111,7 @@ if(!g.client||!window.google?.accounts){aiOut='Finish the Google setup in the Dr
 const prompt={sum:'Summarize this study file in clear points.',exp:'Explain the main ideas of this file in simple Arabic, keeping key terms in English.',quiz:'Write 5 exam questions on this file, then put the answers at the end.',ask:aiQ}[kind]+' Use plain text without markdown.';
 const run=()=>runAI(f,prompt);
 if(token){run();return}
-google.accounts.oauth2.initTokenClient({client_id:g.client,scope:'https://www.googleapis.com/auth/drive.file',callback:r=>{if(r.error){aiOut='Sign-in failed, try again.';render();return}token=r.access_token;run()}}).requestAccessToken()}
+google.accounts.oauth2.initTokenClient({client_id:g.client,scope:'https://www.googleapis.com/auth/drive.readonly',callback:r=>{if(r.error){aiOut='Sign-in failed, try again.';render();return}token=r.access_token;run()}}).requestAccessToken()}
 async function runAI(f,prompt){
 aiBusy=true;aiOut='Reading the file… this can take a minute.';render();
 try{
@@ -131,12 +131,36 @@ if(!out.ok)throw Error(out.status==429?'Free limit reached. Wait and try again.'
 aiOut=j.candidates?.[0]?.content?.parts?.filter(p=>!p.thought).map(p=>p.text||'').join('')||'No answer came back. Try again.';
 }catch(e){aiOut=e.message}
 aiBusy=false;render()}
+
+let sq='',found=[];
+function findFiles(){
+sq=val('sq');found=[];
+if(!sq){aiOut='Type a file name first.';return}
+if(!g.client||!window.google?.accounts){aiOut='Finish the Google setup in the Drive tab, then try again.';return}
+if(token){runFind();return}
+google.accounts.oauth2.initTokenClient({client_id:g.client,scope:'https://www.googleapis.com/auth/drive.readonly',callback:r=>{if(r.error){aiOut='Sign-in failed, try again.';render();return}token=r.access_token;runFind()}}).requestAccessToken()}
+async function runFind(){
+try{
+const q="name contains '"+sq.replace(/\\/g,'\\\\').replace(/'/g,"\\'")+"' and mimeType!='application/vnd.google-apps.folder' and trashed=false";
+const res=await fetch('https://www.googleapis.com/drive/v3/files?'+new URLSearchParams({q,pageSize:10,fields:'files(id,name,mimeType,webViewLink)',supportsAllDrives:true,includeItemsFromAllDrives:true}),{headers:{Authorization:'Bearer '+token}});
+if(res.status==401){token='';throw Error('Google sign-in expired. Press Search again.')}
+if(!res.ok)throw Error('Drive search failed ('+res.status+').');
+found=(await res.json()).files;
+aiOut=found.length?'':'No files found. Try the first word of the file name.';
+}catch(e){aiOut=e.message}
+render()}
+function useFile(fid){
+const f=found.find(x=>x.id==fid);if(!f)return;
+if(!d.files.some(x=>x.id==fid))d.files.push({id:f.id,name:f.name,url:f.webViewLink,mime:f.mimeType,sub:''});
+aiFile=fid;found=[];aiOut='File selected. Choose Summarize, Explain or Quiz.'}
 function render(){
 $('nav').innerHTML=['🏠<br>Today','📚<br>Subjects','🃏<br>Cards','💾<br>Backup','📁<br>Drive','🤖<br>AI'].map((n,i)=>`<button data-a="tab" data-i="${i}" class="${i==tab?'on':''}">${n}</button>`).join('');
 $('view').innerHTML=(msg?`<section role="status">${msg}</section>`:'')+views[tab]();msg=''}
 const id=()=>Date.now();
 document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;const a=b.dataset.a;
-if(a=='ai')askAI(b.dataset.k);
+if(a=='find')findFiles();
+else if(a=='use')useFile(b.dataset.id);
+else if(a=='ai')askAI(b.dataset.k);
 else if(a=='saveAI'){ai=val('akey');try{localStorage.setItem(AK,ai);msg='Key saved'}catch(x){msg='Could not save the key'}}
 else if(a=='pick')pick();
 else if(a=='saveG'){for(const k in g)g[k]=val('g_'+k);try{localStorage.setItem(GK,JSON.stringify(g));msg='Setup saved'}catch(x){msg='Could not save setup'}}
