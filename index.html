@@ -92,12 +92,53 @@ if(!g.client||!g.key||!g.app){msg='Fill in the Google setup below first';return}
 if(!window.google?.accounts||!window.google?.picker){msg='Google is still loading. Check your internet and try again';return}
 const sub=val('fsub');
 google.accounts.oauth2.initTokenClient({client_id:g.client,scope:'https://www.googleapis.com/auth/drive.file',callback:r=>{if(r.error){msg='Sign-in failed, try again';render();return}token=r.access_token;picker(sub)}}).requestAccessToken()}
+
+const AK='ahmed-gemini';
+let ai='',aiOut='',aiBusy=false,aiFile='',aiQ='';
+try{ai=localStorage.getItem(AK)||''}catch(e){}
+views.push(()=>`<section><h2>Study helper</h2><select id="afile" style="width:100%">${d.files.map(f=>`<option value="${esc(f.id)}" ${f.id==aiFile?'selected':''}>${esc(f.name)}</option>`).join('')||'<option value="">Add files in the Drive tab first</option>'}</select>
+<div class="row">${[['sum','Summarize'],['exp','Explain in Arabic'],['quiz','Quiz me']].map(([k,n])=>`<button class="p g" data-a="ai" data-k="${k}" ${aiBusy?'disabled':''}>${n}</button>`).join('')}</div>
+<textarea id="aq" style="margin-top:10px" placeholder="Ask about this file">${esc(aiQ)}</textarea><button data-a="ai" data-k="ask" ${aiBusy?'disabled':''}>Ask</button></section>
+${aiOut?`<section dir="auto" style="white-space:pre-wrap">${esc(aiOut)}</section>`:''}
+<section><h2>Gemini key</h2><input id="akey" type="password" style="width:100%" dir="ltr" placeholder="Paste your Gemini API key" value="${esc(ai)}"><div class="row"><button data-a="saveAI">Save key</button></div><p class="m">The file you choose is sent to Google. Free tier data may be used to improve Google products.</p></section>`);
+function askAI(kind){
+if(aiBusy)return;
+const f=d.files.find(x=>x.id==val('afile'));aiFile=f?.id;aiQ=val('aq');
+if(!ai){aiOut='Save your Gemini key below first.';return}
+if(!f){aiOut='Add a file in the Drive tab first.';return}
+if(kind=='ask'&&!aiQ){aiOut='Write your question first.';return}
+if(!g.client||!window.google?.accounts){aiOut='Finish the Google setup in the Drive tab, then try again.';return}
+const prompt={sum:'Summarize this study file in clear points.',exp:'Explain the main ideas of this file in simple Arabic, keeping key terms in English.',quiz:'Write 5 exam questions on this file, then put the answers at the end.',ask:aiQ}[kind]+' Use plain text without markdown.';
+const run=()=>runAI(f,prompt);
+if(token){run();return}
+google.accounts.oauth2.initTokenClient({client_id:g.client,scope:'https://www.googleapis.com/auth/drive.file',callback:r=>{if(r.error){aiOut='Sign-in failed, try again.';render();return}token=r.access_token;run()}}).requestAccessToken()}
+async function runAI(f,prompt){
+aiBusy=true;aiOut='Reading the file… this can take a minute.';render();
+try{
+const native=f.mime.startsWith('application/vnd.google-apps.');
+const url='https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(f.id)+(native?'/export?mimeType=application/pdf':'?alt=media');
+const res=await fetch(url,{headers:{Authorization:'Bearer '+token}});
+if(res.status==401){token='';throw Error('Google sign-in expired. Press the button again.')}
+if(!res.ok)throw Error('Could not open the file from Drive ('+res.status+'). Remove it and choose it again.')
+const mime=native?'application/pdf':f.mime;
+if(!/^(application\/pdf|image\/|video\/|audio\/|text\/)/.test(mime))throw Error('This file type is not supported yet. In Word or PowerPoint, save it as PDF and add the PDF.');
+const blob=await res.blob();
+if(blob.size>15e6)throw Error('This file is over 15 MB. Choose a smaller file or split it.');
+const data=await new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result.split(',')[1]);r.onerror=no;r.readAsDataURL(blob)});
+const out=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.7-flash:generateContent',{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':ai},body:JSON.stringify({contents:[{parts:[{inline_data:{mime_type:mime,data}},{text:prompt}]}]})});
+const j=await out.json();
+if(!out.ok)throw Error(out.status==429?'Free limit reached. Wait and try again.':j.error?.message||'Gemini error '+out.status);
+aiOut=j.candidates?.[0]?.content?.parts?.filter(p=>!p.thought).map(p=>p.text||'').join('')||'No answer came back. Try again.';
+}catch(e){aiOut=e.message}
+aiBusy=false;render()}
 function render(){
-$('nav').innerHTML=['🏠<br>Today','📚<br>Subjects','🃏<br>Cards','💾<br>Backup','📁<br>Drive'].map((n,i)=>`<button data-a="tab" data-i="${i}" class="${i==tab?'on':''}">${n}</button>`).join('');
+$('nav').innerHTML=['🏠<br>Today','📚<br>Subjects','🃏<br>Cards','💾<br>Backup','📁<br>Drive','🤖<br>AI'].map((n,i)=>`<button data-a="tab" data-i="${i}" class="${i==tab?'on':''}">${n}</button>`).join('');
 $('view').innerHTML=(msg?`<section role="status">${msg}</section>`:'')+views[tab]();msg=''}
 const id=()=>Date.now();
 document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;const a=b.dataset.a;
-if(a=='pick')pick();
+if(a=='ai')askAI(b.dataset.k);
+else if(a=='saveAI'){ai=val('akey');try{localStorage.setItem(AK,ai);msg='Key saved'}catch(x){msg='Could not save the key'}}
+else if(a=='pick')pick();
 else if(a=='saveG'){for(const k in g)g[k]=val('g_'+k);try{localStorage.setItem(GK,JSON.stringify(g));msg='Setup saved'}catch(x){msg='Could not save setup'}}
 else if(a=='tab'){tab=+b.dataset.i;shown=false}
 else if(a=='timer'){if(end){left=Math.ceil((end-Date.now())/1000);end=0}else{end=Date.now()+(left||(mode=='focus'?d.mins:5)*60)*1000;left=0}}
